@@ -3044,3 +3044,12 @@ read_office / write_office run on GCU gcu-office's OfficeTools -- the one office
 GCU 3.0.0 is the new shared baseline. Session 2026-11-24-13-31. Joint release with AW 1.33.1.
 - **Why:** GCU 2.1.0 moved the office adapters out of gcu-taskgraph -- a breaking change -- so Will re-versioned it 3.0.0 and made it the baseline. FS's code is unchanged from 0.12.0 (GCU 3.0.0 is 2.1.0's code).
 - **build.gradle:** `org.softwood:gcu-office:3.0.0` and `mavenBom 'org.softwood:gcu-bom:3.0.0'` (bump-baseline serverName=gcu; stamp contracts stamp-gcu-dep-fs, stamp-gcu-bom-fs).
+
+
+## [0.12.2] (2026-12-09)
+FS-EXEC-PY: execute action=python follows the machine's PYTHON_HOME instead of a pinned path. Session 2026-12-09-09-50.
+- **Why:** Will installed Python 3.15.3 and moved the Machine PYTHON_HOME to it; FS kept running 3.14. Two causes hid each other: build.gradle baked `-Dmcp.script.python-home=C:/python314` into the MCPB launch arguments (a system property beats the `${PYTHON_HOME:}` placeholder), and Claude Desktop starts the extension with a filtered environment in which PATH arrives and PYTHON_HOME does not, so removing the pin alone would not have helped.
+- **ExecuteService:** `resolvePythonHome()` -- explicit `mcp.script.python-home` if set, else PYTHON_HOME as Windows persists it (`reg query`, User then Machine), else python on PATH. Resolved on every python call, so changing PYTHON_HOME needs no FS release and no restart.
+- **build.gradle:** the python-home pin is removed from `fsJvmArgs`.
+- **What a caller sees:** a Python upgrade is an env-var change. A PYTHON_HOME naming a directory with no python.exe is refused by name, as before.
+- **Specs:** `ExecuteServicePythonHomeSpec` (6), red first on 0.12.1; mutation-check caught both the resolver bypass (run bd57290c) and a re-added pin (run c7802d17).

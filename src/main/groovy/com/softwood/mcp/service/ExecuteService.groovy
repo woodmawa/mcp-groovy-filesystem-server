@@ -104,8 +104,60 @@ class ExecuteService extends AbstractFileService implements ToolHandler {
     @Value('${mcp.script.enable-python:false}')
     boolean enablePython
 
+    /**
+     * FS-EXEC-PY: an explicit python home. Left unset in the MCPB launch arguments on purpose -- a
+     * system property here beats everything below it, which is how FS stayed on 3.14 after
+     * PYTHON_HOME moved to 3.15 (2026-12-09). A PYTHON_HOME in the process environment lands here
+     * through application.yml.
+     */
     @Value('${mcp.script.python-home:}')
     String pythonHome
+
+    /**
+     * FS-EXEC-PY: reads one environment variable as Windows PERSISTS it. Claude Desktop starts this
+     * process with a filtered environment (PATH arrives, PYTHON_HOME does not), so System.getenv
+     * cannot see it. A field so a spec can stand in for the registry.
+     */
+    Closure<String> persistedEnvReader = { String name -> readWindowsPersistedEnv(name) }
+
+    /** The python home to use, or null to fall back to python on PATH. */
+    String resolvePythonHome() {
+        if (pythonHome != null && pythonHome.trim()) return pythonHome.trim()
+        String persisted = persistedEnvReader != null ? persistedEnvReader.call('PYTHON_HOME') : null
+        return (persisted != null && persisted.trim()) ? persisted.trim() : null
+    }
+
+    /** User scope first, then Machine: the order Windows itself applies when a name is set in both. */
+    static String readWindowsPersistedEnv(String name) {
+        if (!System.getProperty('os.name', '').toLowerCase().contains('win')) return null
+        String sysRoot = System.getenv('SYSTEMROOT') ?: 'C:/Windows'
+        File regExe = new File(sysRoot, 'System32/reg.exe')
+        String reg = regExe.exists() ? regExe.absolutePath : 'reg'
+        List<String> keys = ['HKCU\\Environment',
+                             'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment']
+        for (String key : keys) {
+            try {
+                Process p = new ProcessBuilder(reg, 'query', key, '/v', name).redirectErrorStream(true).start()
+                p.outputStream.close()
+                String out = p.inputStream.getText('UTF-8')
+                if (!p.waitFor(5, TimeUnit.SECONDS)) {
+                    p.destroyForcibly()
+                    continue
+                }
+                if (p.exitValue() != 0) continue
+                for (String line : out.readLines()) {
+                    java.util.regex.Matcher m = (line =~ /^\s+\S+\s+REG_(?:EXPAND_)?SZ\s+(.+)$/)
+                    if (m.find()) {
+                        String v = m.group(1).trim()
+                        if (v) return v
+                    }
+                }
+            } catch (Exception e) {
+                log.warn('readWindowsPersistedEnv {} from {} failed: {} {}', name, key, e.class.simpleName, e.message)
+            }
+        }
+        return null
+    }
 
     ExecuteService(PathService pathService) {
         super(pathService)
@@ -355,21 +407,24 @@ class ExecuteService extends AbstractFileService implements ToolHandler {
             return McpResponse.toolError(requestId, 'Python execution is disabled. Set mcp.script.enable-python=true and ensure PYTHON_HOME is configured.')
         }
 
-        // Resolve interpreter from PYTHON_HOME (env var, set at Machine scope on Windows)
+        // FS-EXEC-PY: explicit mcp.script.python-home, else PYTHON_HOME as Windows persists it, else PATH.
+        // Resolved on every call, so a changed PYTHON_HOME takes effect without a restart.
         String interpreter
-        if (pythonHome) {
-            // Normalise separators — Spring may deliver with backslashes or forward slashes
-            String home = pythonHome.replace('\\', '/')
+        String resolvedHome = resolvePythonHome()
+        if (resolvedHome) {
+            // Normalise separators -- the value may arrive with backslashes or forward slashes
+            String home = resolvedHome.replace('\\', '/')
+            while (home.endsWith('/')) home = home.substring(0, home.length() - 1)
             interpreter = "${home}/python.exe"
             File exe = new File(interpreter)
             if (!exe.exists()) {
-                return McpResponse.toolError(requestId, "Python interpreter not found at PYTHON_HOME: ${sanitize(pythonHome)}. " +
+                return McpResponse.toolError(requestId, "Python interpreter not found at PYTHON_HOME: ${sanitize(resolvedHome)}. " +
                     "Expected: ${sanitize(interpreter)}")
             }
         } else {
-            // No PYTHON_HOME — warn but attempt PATH fallback
-            log.warn('PYTHON_HOME not set; attempting PATH fallback for python. ' +
-                     'Set PYTHON_HOME for reliable resolution.')
+            // No PYTHON_HOME anywhere -- warn but attempt PATH fallback
+            log.warn('PYTHON_HOME not set (mcp.script.python-home, User or Machine environment); ' +
+                     'attempting PATH fallback for python.')
             interpreter = 'python'
         }
 
