@@ -699,12 +699,14 @@ class ContextServerClient {
      * through /mcp with the caller's session header ({@link #openCs}), so CS files it as this chat's
      * {@code ontology:locate} -- the row RE-ranges-preceded-by-locate credits. Returns the locate answer
      * ({found, source_file, source_line, end_line, ...} or {found:false, hint}), or null when CS did not answer.
+     * {@code file} makes CS pick this file's copy when several projects hold the name (CS, FS and AW share class names).
      */
-    Map<String, Object> locateSymbol(String query) {
+    Map<String, Object> locateSymbol(String query, String file) {
         if (!isCsReachable() || !query) return null
         try {
             String sid = resolveSessionId()
             Map<String, Object> arguments = [scope: 'ontology', action: 'locate', query: query] as Map<String, Object>
+            if (file) arguments.put('file', file)
             if (sid) arguments.put('callerSession', sid)
             String json = groovy.json.JsonOutput.toJson([jsonrpc: '2.0', method: 'tools/call', id: 1,
                 params: [name: 'context_read', arguments: arguments]])

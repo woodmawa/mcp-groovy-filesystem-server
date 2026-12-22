@@ -85,7 +85,26 @@ class StdioMcpServer implements CommandLineRunner {
 
     /** One JSON-RPC notification line on stdout: no id, so the client does not answer it. */
     private void sendListChanged() {
-        writer.sendResponse([jsonrpc: '2.0', method: LIST_CHANGED] as Map<String, Object>)
+        if (subscriptions.unsolicitedAllowed()) writer.sendResponse([jsonrpc: '2.0', method: LIST_CHANGED] as Map<String, Object>)
+        for (Map<String, Object> n : subscriptions.listChanged()) writer.sendResponse(n)
+    }
+
+    /** MCP 2026-07-28: who asked, on this pipe, to be told about tool-list changes. */
+    private final com.softwood.mcp.controller.ListenSubscriptions subscriptions = new com.softwood.mcp.controller.ListenSubscriptions()
+
+    /**
+     * subscriptions/listen stays open, so it is answered with a notification rather than a result.
+     * @return true when the request was dealt with here
+     */
+    private boolean handledAsSubscription(McpRequest request) {
+        boolean modern = request.id != null && com.softwood.mcp.controller.ModernProtocol.isModern(
+            request.method, request.params, McpController.legacyVersions())
+        subscriptions.saw(request.method, modern)
+        if (request.method == 'notifications/cancelled') subscriptions.cancel(request.params)
+        if (!modern || request.method != com.softwood.mcp.controller.ModernProtocol.LISTEN) return false
+        Object answer = McpController.modernRefusal(request) ?: subscriptions.open(request.id, request.params, true)
+        writer.sendResponse(answer)
+        return true
     }
 
     StdioMcpServer(McpController mcpController, ApplicationEventPublisher eventPublisher,
@@ -172,6 +191,7 @@ class StdioMcpServer implements CommandLineRunner {
                     ? (request.params?.arguments as Map<String, Object>) : null
 
                 try {
+                    if (handledAsSubscription(request)) continue
                     publishEvent(Stage.DISPATCHED, requestId, method, toolName, requestCount, startNanos, payloadSize, 0, null, toolArgs)
 
                     // FS 0.9.73 (d): the heartbeat names what this thread is busy with -- while it is, nothing

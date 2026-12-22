@@ -61,7 +61,7 @@ class SymbolRangeSpec extends Specification {
             Map body = new JsonSlurper().parseText(ex.requestBody.getText('UTF-8')) as Map
             Map args = (body?.params as Map)?.arguments as Map
             if (args?.scope == 'ontology' && args?.action == 'locate') {
-                locateCalls << [query: args.query, session: ex.requestHeaders.getFirst('X-Mcp-Caller-Session')]
+                locateCalls << [query: args.query, file: args.file, session: ex.requestHeaders.getFirst('X-Mcp-Caller-Session')]
                 Map data = locates[args.query as String] ?: [found: false, hint: 'No node matched.']
                 reply(ex, [jsonrpc: '2.0', id: body.id, result: [content: [[type: 'text', text: JsonOutput.toJson(data)]]]])
             } else {
@@ -125,6 +125,8 @@ class SymbolRangeSpec extends Specification {
         b.symbol == 'Foo.bar'
         b.resolved_by == 'locate'
         locateCalls.any { it.query == 'Foo.bar' && it.session == A }
+        // 2026-12-22: the file goes too, so CS picks this copy when several projects hold the name.
+        locateCalls.every { it.file == p(f) }
     }
 
     def "SR-2: a locate with no end line falls back to FS's own structure bounds"() {

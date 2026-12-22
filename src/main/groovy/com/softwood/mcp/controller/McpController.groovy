@@ -286,12 +286,50 @@ class McpController {
 
     McpResponse handleRequest(McpRequest request) {
         try {
+            if (request.id != null && ModernProtocol.isModern(request.method, request.params, SUPPORTED_PROTOCOL_VERSIONS)) {
+                return handleModern(request)
+            }
             return dispatch(request)
         } catch (Exception e) {
             log.error("Unhandled error in handleRequest", e)
             return McpResponse.protocolError(request?.id, -32603,
                 Sanitizer.sanitize("Internal error: ${e.message}") as String)
         }
+    }
+
+    /** The handshake revisions, newest first. 2026-07-28 is {@link ModernProtocol}'s. */
+    static List<String> legacyVersions() { return SUPPORTED_PROTOCOL_VERSIONS }
+
+    /** The refusal a malformed or unsupported 2026-07-28 request gets, or null when it may run. */
+    static McpResponse modernRefusal(McpRequest request) {
+        Map<String, Object> e = ModernProtocol.check(request.method, request.params, SUPPORTED_PROTOCOL_VERSIONS)
+        return e == null ? null : modernError(request.id, e)
+    }
+
+    /** A JSON-RPC error carrying its {@code data}, which the plain factory has no room for. */
+    static McpResponse modernError(Object id, Map<String, Object> e) {
+        return new McpResponse(id: id, error: new com.softwood.mcp.model.McpError(
+            code: e.get('code') as int, message: e.get('message') as String, data: (Map<String, Object>) e.get('data')))
+    }
+
+    /** Modern clients already logged by this process, so the line appears once per client, not once per call. */
+    private final Set<String> modernClientsLogged = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** MCP 2026-07-28: checked, run by the same handlers as every other request, and given that revision's result shape. */
+    private McpResponse handleModern(McpRequest request) {
+        McpResponse refused = modernRefusal(request)
+        if (refused != null) return refused
+        String who = ModernProtocol.clientLine(request.params)
+        if (modernClientsLogged.size() < 32 && modernClientsLogged.add(who)) log.info('MCP modern client: {}', who)
+        if (ModernProtocol.REMOVED.contains(request.method)) {
+            return modernError(request.id, [code: ModernProtocol.METHOD_NOT_FOUND,
+                                            message: "Unknown method: ${request.method}" as String] as Map<String, Object>)
+        }
+        McpResponse response = request.method == ModernProtocol.DISCOVER ?
+            McpResponse.success(request.id, ModernProtocol.discover(SUPPORTED_PROTOCOL_VERSIONS)) : dispatch(request)
+        if (response == null || response.error != null || !(response.result instanceof Map)) return response
+        return McpResponse.success(request.id,
+            ModernProtocol.complete(request.method, (Map) response.result, 'mcp-groovy-filesystem-server', SERVER_VERSION))
     }
 
     private McpResponse dispatch(McpRequest request) {

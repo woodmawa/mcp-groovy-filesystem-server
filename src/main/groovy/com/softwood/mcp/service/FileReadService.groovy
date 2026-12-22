@@ -689,7 +689,7 @@ All read actions return file_content_hash. MANDATORY: pass as options.expectedHa
         if (!isPathAllowed(np)) return McpResponse.toolError(requestId, "Path not allowed: ${sanitize(np)}".toString())
         File f = new File(np)
         if (!f.isFile()) return McpResponse.toolError(requestId, "File not found: ${sanitize(np)}".toString())
-        Map<String, Object> loc = contextServerClient?.locateSymbol(symbol)
+        Map<String, Object> loc = contextServerClient?.locateSymbol(symbol, np)
         List<Map> structure = []
         try { structure = (structureCache?.getStructure(np)?.get('structure') as List<Map>) ?: [] } catch (Exception ignored) {}
         List<String> fileLines = f.readLines((options.get('encoding') as String) ?: 'UTF-8')
@@ -745,15 +745,23 @@ All read actions return file_content_hash. MANDATORY: pass as options.expectedHa
             int n = 0
             // A compact grep drops the path echo; the member still comes from the path that was asked for.
             String single = (p.get('path') ?: requestPath) as String
-            if (p.get('matches') instanceof List && single) n += annotateMembers(single, p.get('matches') as List)
+            Map<String, Object> next = null
+            if (p.get('matches') instanceof List && single) {
+                n += annotateMembers(single, p.get('matches') as List)
+                next = com.softwood.mcp.service.read.EnclosingMember.nextRead(single, p.get('matches') as List)
+            }
             if (p.get('results') instanceof List) {
                 for (Object o : (List) p.get('results')) {
                     if (!(o instanceof Map)) continue
                     Map res = (Map) o
                     String file = (res.get('file') ?: res.get('path')) as String
-                    if (file && res.get('matches') instanceof List) n += annotateMembers(file, res.get('matches') as List)
+                    if (file && res.get('matches') instanceof List) {
+                        n += annotateMembers(file, res.get('matches') as List)
+                        if (next == null) next = com.softwood.mcp.service.read.EnclosingMember.nextRead(file, res.get('matches') as List)
+                    }
                 }
             }
+            if (next != null) p.put('next_read', next)
             return n > 0 ? textResponse(requestId, p) : r
         } catch (Exception e) {
             log.debug('withMembers skipped (non-fatal): {}', e.message)

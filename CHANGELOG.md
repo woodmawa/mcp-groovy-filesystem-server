@@ -3053,3 +3053,13 @@ FS-EXEC-PY: execute action=python follows the machine's PYTHON_HOME instead of a
 - **build.gradle:** the python-home pin is removed from `fsJvmArgs`.
 - **What a caller sees:** a Python upgrade is an env-var change. A PYTHON_HOME naming a directory with no python.exe is refused by name, as before.
 - **Specs:** `ExecuteServicePythonHomeSpec` (6), red first on 0.12.1; mutation-check caught both the resolver bypass (run bd57290c) and a re-added pin (run c7802d17).
+
+## [0.13.0] (2026-12-22)
+The latest MCP protocol, and the symbol read made the easy next step. Session 2026-12-22-15-37. Joint release with CS 1.4.0 and AW 1.34.0.
+- **MCP 2026-07-28 served beside the older revisions.** Stateless: no initialize; version and client capabilities arrive in `params._meta` on every request. `server/discover`, `resultType` and `serverInfo` on every result, `ttlMs`/`cacheScope` on discover and tools/list, -32022 with the supported list for an unknown version, -32602 for a malformed `_meta`. POST /mcp checks the mirrored headers (-32020, 400), answers an unknown method 404 and mints no transport session. `subscriptions/listen`: on stdio, tool-list changes tagged with the subscription id; over HTTP it agrees to nothing and closes.
+- **Older clients see no change.** The era is read from each request. Desktop 19.28495 still opens with initialize at 2025-11-25.
+- **Not included:** the skills and tasks extensions, and elicitation. Each needs a decision first (BRIEF-2026-11-27).
+- New: `ModernProtocol` (rules, pure) and `ListenSubscriptions`, a copy in each server (decision of 2026-10-23).
+- **`next_read` on grep, multi_grep and content search.** The arguments of the symbol read for the first hit inside a method, ready to send back. `in` alone was not acted on: 14 of 269 range reads named a symbol in six weeks. An exception to decision 384 (no advice on a success), approved by Will 2026-12-22.
+- **`options.symbol` sends the file to CS locate**, so CS picks this file's copy of a class name that several projects hold. Needs CS 1.4.0; an older CS ignores it.
+- Specs: ModernProtocolSpec (26), EnclosingMemberSpec EM-NR1/NR2, SymbolRangeSpec SR-1 extended; red first on 0.12.2. mutation-check b2d75ca6 (next_read dropped) and 7bf23787 (file not sent); both caught and restored.

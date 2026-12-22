@@ -77,6 +77,20 @@ class EnclosingMember {
         return n
     }
 
+    /**
+     * The read that shows the first hit's whole member, ready to send back as it is ({@code next_read}); null when no hit
+     * sits in one. Will, 2026-12-22: {@code in} alone was not acted on -- 14 of 269 ranges named a symbol in six weeks.
+     */
+    static Map<String, Object> nextRead(String path, List matches) {
+        for (Object o : (matches ?: [])) {
+            Object member = o instanceof Map ? ((Map) o).get('in') : null
+            if (member != null && path) {
+                return [action: 'range', path: path, options: [symbol: member]] as Map<String, Object>
+            }
+        }
+        return null
+    }
+
     private static int toInt(Object o) {
         if (o instanceof Number) return ((Number) o).intValue()
         try { return o == null ? 0 : Integer.parseInt(o.toString().trim()) } catch (Exception ignored) { return 0 }

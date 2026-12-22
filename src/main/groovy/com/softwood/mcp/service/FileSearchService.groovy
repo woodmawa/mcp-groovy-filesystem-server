@@ -147,14 +147,21 @@ class FileSearchService extends AbstractFileService implements ToolHandler {
         }
 
         log.debug("file_search content: {} files matched across {} scanned", results.size(), filesScanned[0])
-        return textResponse(requestId, [
+        Map<String, Object> next = null
+        for (Map<String, Object> res : results) {
+            next = com.softwood.mcp.service.read.EnclosingMember.nextRead(res.get('file') as String, res.get('matches') as List)
+            if (next != null) break
+        }
+        Map<String, Object> out = new LinkedHashMap<String, Object>([
             action      : 'content',
             path        : path,
             pattern     : sanitize(contentPatternStr),
             filesScanned: filesScanned[0],
             filesMatched: results.size(),
             results     : results
-        ])
+        ] as Map<String, Object>)
+        if (next != null) out.put('next_read', (Object) next)
+        return textResponse(requestId, out)
     }
 
     private McpResponse doNameSearch(String path, Map<String, Object> options, Object requestId) {

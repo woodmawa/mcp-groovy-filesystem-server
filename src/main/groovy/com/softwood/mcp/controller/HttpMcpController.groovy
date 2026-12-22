@@ -26,7 +26,9 @@ import java.util.concurrent.TimeUnit
 /**
  * HTTP transport endpoint for the filesystem server.
  *
- * Implements MCP spec 2025-03-26 Streamable HTTP transport:
+ * MCP 2026-07-28 (stateless) and the 2025-03-26 Streamable HTTP transport share POST /mcp. A 2026-07-28 request is
+ * recognised by its body or its MCP-Protocol-Version header and answered by {@link #handleModern}; the rest of this
+ * comment describes the older one:
  *   POST /mcp  — JSON-RPC dispatch. On 'initialize': issues Mcp-Session-Id header.
  *                Subsequent requests must include Mcp-Session-Id or receive 400.
  *   GET  /mcp  — Opens SSE stream on the unified endpoint for clients that want
@@ -125,13 +127,16 @@ class HttpMcpController {
     @PostMapping(value = '/mcp',
                  consumes = MediaType.APPLICATION_JSON_VALUE,
                  produces = MediaType.APPLICATION_JSON_VALUE)
-    ResponseEntity<McpResponse> handleRequest(
+    ResponseEntity<?> handleRequest(
             @RequestBody McpRequest request,
             @RequestHeader(value = 'Mcp-Session-Id', required = false) String sessionId,
             HttpServletRequest servletRequest) {
 
         ResponseEntity<McpResponse> originDenied = checkOrigin(servletRequest)
         if (originDenied) return originDenied
+
+        ResponseEntity<?> modern = handleModern(request, servletRequest)
+        if (modern != null) return modern
 
         boolean isInitialize = (request.method == 'initialize')
 
@@ -170,6 +175,32 @@ class HttpMcpController {
         return ResponseEntity.ok()
             .header('Mcp-Session-Id', sessionId)
             .body(response)
+    }
+
+    /**
+     * A 2026-07-28 request, or null when the request belongs to an older revision. No transport session is read or
+     * minted. Nothing is pushed over a modern POST, so subscriptions/listen agrees to nothing and closes.
+     */
+    private ResponseEntity<?> handleModern(McpRequest request, HttpServletRequest http) {
+        List<String> legacy = McpController.legacyVersions()
+        Map<String, Object> bad = ModernProtocol.checkHeaders(request.method, request.params, legacy,
+            http?.getHeader('MCP-Protocol-Version'), http?.getHeader('Mcp-Method'), http?.getHeader('Mcp-Name'))
+        if (bad != null) return ResponseEntity.status(400).body(McpController.modernError(request.id, bad))
+        if (request.id == null || !ModernProtocol.isModern(request.method, request.params, legacy)) return null
+        McpResponse refused = McpController.modernRefusal(request)
+        if (refused != null) return ResponseEntity.status(ModernProtocol.httpStatus(refused.error.code)).body(refused)
+        if (request.method == ModernProtocol.LISTEN) {
+            Map ack = new ListenSubscriptions().open(request.id, request.params, false)
+            Map end = [jsonrpc: '2.0', id: request.id, result: ListenSubscriptions.closed(request.id)]
+            String events = [ack, end].collect { 'event: message\ndata: ' + groovy.json.JsonOutput.toJson(it) + '\n\n' }.join('')
+            return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM).body(events)
+        }
+        McpResponse response = mcpController.handleRequest(request, http?.getHeader(McpController.CALLER_SESSION_HEADER),
+            http?.getHeader(com.softwood.mcp.service.AwCallContext.RUN_HEADER),
+            http?.getHeader(com.softwood.mcp.service.AwCallContext.NODE_HEADER),
+            http?.getHeader(com.softwood.mcp.service.AwCallContext.RUN_STARTED_HEADER))
+        boolean unknown = response?.error != null && response.error.code == ModernProtocol.METHOD_NOT_FOUND
+        return ResponseEntity.status(unknown ? 404 : 200).body(response)
     }
 
     // -------------------------------------------------------------------------
