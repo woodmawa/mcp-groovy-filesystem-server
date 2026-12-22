@@ -3063,3 +3063,12 @@ The latest MCP protocol, and the symbol read made the easy next step. Session 20
 - **`next_read` on grep, multi_grep and content search.** The arguments of the symbol read for the first hit inside a method, ready to send back. `in` alone was not acted on: 14 of 269 range reads named a symbol in six weeks. An exception to decision 384 (no advice on a success), approved by Will 2026-12-22.
 - **`options.symbol` sends the file to CS locate**, so CS picks this file's copy of a class name that several projects hold. Needs CS 1.4.0; an older CS ignores it.
 - Specs: ModernProtocolSpec (26), EnclosingMemberSpec EM-NR1/NR2, SymbolRangeSpec SR-1 extended; red first on 0.12.2. mutation-check b2d75ca6 (next_read dropped) and 7bf23787 (file not sent); both caught and restored.
+
+## [0.14.0] (2026-12-22)
+The MCP tasks extension: a background job can be a task the client waits on. Session 2026-12-22-15-37. Joint release with AW 1.35.0.
+- **A background `execute` job is an MCP task** (`io.modelcontextprotocol/tasks`, protocol 2026-07-28), whether it was submitted with `async=true` or outran the synchronous wait. `tasks/get`, `tasks/update` and `tasks/cancel` follow it. The task id is the job id.
+- **Only for a request that declares the extension.** Any other client gets the job id and polls as before.
+- **A finished task carries what `execute` would have answered had the caller waited**: same shape, `grepPattern` and output caps applied, a non-zero exit code included. The formatting is now one method, `finishedResponse`, used by the synchronous path and by tasks; the synchronous answer is unchanged.
+- A task lives as long as its job: 30 minutes after it ends, and not past a restart of the FS process that ran it.
+- New: `TaskProtocol` and `TaskSource` (copies of AW's), `JobTaskSource`. `ExecuteJob` keeps the caller's options and timeout.
+- Specs: JobTaskSourceSpec JT-1..11, red first (17 of 21; the 4 green were the no-task controls), JT-11 with a real command. mutation-check dbb7925d (declaration ignored: JT-3 red) and 834f8cc2 (the caller's options dropped: JT-5 red); both restored.

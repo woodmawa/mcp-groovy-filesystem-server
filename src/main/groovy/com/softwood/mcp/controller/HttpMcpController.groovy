@@ -187,8 +187,10 @@ class HttpMcpController {
             http?.getHeader('MCP-Protocol-Version'), http?.getHeader('Mcp-Method'), http?.getHeader('Mcp-Name'))
         if (bad != null) return ResponseEntity.status(400).body(McpController.modernError(request.id, bad))
         if (request.id == null || !ModernProtocol.isModern(request.method, request.params, legacy)) return null
+        bad = TaskProtocol.checkHeader(request.method, request.params, http?.getHeader('Mcp-Name'))
+        if (bad != null) return ResponseEntity.status(400).body(McpController.modernError(request.id, bad))
         McpResponse refused = McpController.modernRefusal(request)
-        if (refused != null) return ResponseEntity.status(ModernProtocol.httpStatus(refused.error.code)).body(refused)
+        if (refused != null) return ResponseEntity.status(TaskProtocol.httpStatus(refused.error.code)).body(refused)
         if (request.method == ModernProtocol.LISTEN) {
             Map ack = new ListenSubscriptions().open(request.id, request.params, false)
             Map end = [jsonrpc: '2.0', id: request.id, result: ListenSubscriptions.closed(request.id)]

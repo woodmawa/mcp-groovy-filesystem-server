@@ -60,6 +60,10 @@ class McpController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     FilesystemTelemetryService telemetryService
 
+    /** The MCP tasks extension: background jobs as tasks. Optional, so a controller built with new still serves. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    TaskSource taskSource
+
     /** FS 0.9.100 optimised-learning WS2: a lesson rides on the call it belongs to. Optional. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     com.softwood.mcp.service.FsTriggerCache triggerCache
@@ -302,7 +306,8 @@ class McpController {
 
     /** The refusal a malformed or unsupported 2026-07-28 request gets, or null when it may run. */
     static McpResponse modernRefusal(McpRequest request) {
-        Map<String, Object> e = ModernProtocol.check(request.method, request.params, SUPPORTED_PROTOCOL_VERSIONS)
+        Map<String, Object> e = ModernProtocol.check(request.method, request.params, SUPPORTED_PROTOCOL_VERSIONS) ?:
+            TaskProtocol.refusal(request.method, request.params)
         return e == null ? null : modernError(request.id, e)
     }
 
@@ -325,11 +330,43 @@ class McpController {
             return modernError(request.id, [code: ModernProtocol.METHOD_NOT_FOUND,
                                             message: "Unknown method: ${request.method}" as String] as Map<String, Object>)
         }
-        McpResponse response = request.method == ModernProtocol.DISCOVER ?
-            McpResponse.success(request.id, ModernProtocol.discover(SUPPORTED_PROTOCOL_VERSIONS)) : dispatch(request)
+        McpResponse response
+        if (request.method == ModernProtocol.DISCOVER) {
+            Map<String, Object> d = ModernProtocol.discover(SUPPORTED_PROTOCOL_VERSIONS)
+            response = McpResponse.success(request.id, taskSource == null ? d : TaskProtocol.advertise(d))
+        } else if (taskSource != null && TaskProtocol.METHODS.contains(request.method)) {
+            response = handleTask(request)
+        } else {
+            response = asTask(request, dispatch(request))
+        }
         if (response == null || response.error != null || !(response.result instanceof Map)) return response
         return McpResponse.success(request.id,
             ModernProtocol.complete(request.method, (Map) response.result, 'mcp-groovy-filesystem-server', SERVER_VERSION))
+    }
+
+    /** tasks/get, tasks/update and tasks/cancel. The last two answer with an empty acknowledgement, whatever follows. */
+    private McpResponse handleTask(McpRequest request) {
+        String id = TaskProtocol.taskId(request.params)
+        if (request.method == TaskProtocol.GET) {
+            Map<String, Object> task = taskSource.get(id, TaskProtocol.canElicit(request.params))
+            return task == null ? modernError(request.id, TaskProtocol.notFound()) : McpResponse.success(request.id, task)
+        }
+        boolean known = request.method == TaskProtocol.UPDATE ?
+            taskSource.update(id, (Map<String, Object>) request.params.get('inputResponses')) : taskSource.cancel(id)
+        return known ? McpResponse.success(request.id, [:] as Map<String, Object>) : modernError(request.id, TaskProtocol.notFound())
+    }
+
+    /** The answer as a task handle when it left work running AND this request declared the extension; else as it was. */
+    private McpResponse asTask(McpRequest request, McpResponse answer) {
+        if (taskSource == null || request.method != 'tools/call' || !TaskProtocol.declared(request.params)) return answer
+        try {
+            Map<String, Object> args = (request.params.get('arguments') as Map<String, Object>) ?: [:] as Map<String, Object>
+            Map<String, Object> task = taskSource.taskFor(request.params.get('name') as String, args, answer)
+            return task == null ? answer : McpResponse.success(request.id, TaskProtocol.created(task))
+        } catch (Exception e) {
+            log.warn('task handle not made, answering with the result: {} {}', e.class.simpleName, e.message)
+            return answer
+        }
     }
 
     private McpResponse dispatch(McpRequest request) {

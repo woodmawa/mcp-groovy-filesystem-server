@@ -1,7 +1,7 @@
 # mcp-groovy-filesystem-server (FS)
 
-- **Current version:** `0.13.0`
-- **Baseline stack:** FS 0.13.0 / CS 1.4.0 / AW 1.34.0
+- **Current version:** `0.14.0`
+- **Baseline stack:** FS 0.14.0 / CS 1.5.0 / AW 1.35.0
 <!-- Both lines are stamped by context_lifecycle action=bump_baseline and read by contracts stamp-fs-md-current,
      stamp-fs-md-cs and stamp-fs-md-aw. Do not hand-edit them and do not append release notes to them. -->
 

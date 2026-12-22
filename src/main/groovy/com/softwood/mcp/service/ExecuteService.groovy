@@ -519,7 +519,6 @@ class ExecuteService extends AbstractFileService implements ToolHandler {
         int maxStdout        = (options?.maxStdout as Integer) ?: 50000
         int maxStderr        = (options?.maxStderr as Integer) ?: 5000
         String grepPattern   = options?.grepPattern as String
-        boolean compact      = isWriteCompact(options ?: ([:] as Map<String, Object>))
 
         // FS-EXEC-2: async submit. The ~60s MCP-client deadline is not ours to raise, so for
         // long work we stop blocking underneath it -- return a job id now, poll cheaply later.
@@ -540,6 +539,8 @@ class ExecuteService extends AbstractFileService implements ToolHandler {
                 } as Closure<Map<String, Object>>)
                 // The job deletes the script when it finishes; this call deletes it only if it was never handed off.
                 job.tempScript = tempScript
+                job.timeoutSec = timeout
+                job.options = options
                 long until = System.currentTimeMillis() + syncWaitSeconds * 1000L
                 while (!job.finished && System.currentTimeMillis() < until) { Thread.sleep(50L) }
                 if (!job.finished) {
@@ -567,68 +568,89 @@ class ExecuteService extends AbstractFileService implements ToolHandler {
             } else {
                 cap = runAndCapture(cmd, workingDir, timeout, action, envOverrides, maxStdout, maxStderr, grepPattern, null)
             }
-            if (cap.timedOut) {
-                return textResponse(requestId, [
-                    success: false,
-                    error  : "Process timed out after ${timeout}s"
-                ])
-            }
-
-            int exitCode     = cap.exitCode as Integer
-            long durationMs  = cap.durationMs as Long
-            int capturedErr  = cap.capturedErr as Integer
-            log.info("execute {}: exitCode={}, duration={}ms, workingDir={}", action, exitCode, durationMs, workingDir)
-
-            String stdoutStr = cap.stdout as String
-            if (grepPattern) {
-                Pattern gp = Pattern.compile(grepPattern)
-                stdoutStr = stdoutStr.readLines().findAll { gp.matcher(it).find() }.join('\n')
-                if (stdoutStr) stdoutStr += '\n'
-            }
-            boolean stdoutTruncated = stdoutStr.length() > maxStdout
-            if (stdoutTruncated) stdoutStr = stdoutStr.take(maxStdout)
-            String stderrStr = cap.stderr as String
-            boolean stderrTruncated = capturedErr >= maxStderr || stderrStr.length() > maxStderr
-            if (stderrStr.length() > maxStderr) stderrStr = stderrStr.take(maxStderr)
-            String streamNote = cap.streamNote as String
-
-            // FS 0.9.16: an unread stream is not an empty one. If a reader died or was abandoned
-            // we cannot claim to know what the child printed, so success is withheld and the
-            // reason is carried in EVERY response shape -- compact included, because compact is
-            // the shape most callers actually read, and a guard only present in the verbose form
-            // is a guard most callers never see.
-            boolean streamsOk  = (cap.streamsOk != false)
-            String streamError = cap.streamError as String
-            if (!streamsOk) {
-                log.warn("execute {}: stream capture incomplete -- {}", action, streamError)
-            }
-
-            if (compact) {
-                Map<String, Object> cr = [success: exitCode == 0 && streamsOk, exitCode: exitCode,
-                                          stdout: stdoutStr, stderr: stderrStr] as Map<String, Object>
-                if (stdoutTruncated) cr.stdout_truncated = true
-                if (stderrTruncated) cr.stderr_truncated = true
-                if (streamError) cr.stream_error = streamError
-                if (streamNote) cr.stream_note = streamNote
-                return textResponse(requestId, cr)
-            }
-            Map<String, Object> er = [action: action, success: exitCode == 0 && streamsOk, exitCode: exitCode,
-                                      stdout: stdoutStr, stderr: stderrStr, durationMs: durationMs] as Map<String, Object>
-            if (stdoutTruncated) er.stdout_truncated = true
-            if (stderrTruncated) er.stderr_truncated = true
-            if (streamError) er.stream_error = streamError
-            if (streamNote) er.stream_note = streamNote
-            return textResponse(requestId, er)
+            return finishedResponse(requestId, cap, action, workingDir, timeout, options)
         } catch (Exception e) {
             log.error("execute {} failed: {}", action, sanitize(e.message))
-            return textResponse(requestId, [
-                success   : false,
-                error     : sanitize(e.message),
-                durationMs: 0
-            ])
+            return failedResponse(requestId, e.message)
         } finally {
             if (!handedOff) { tempScript?.delete() }
         }
+    }
+
+    private McpResponse failedResponse(Object requestId, String message) {
+        return textResponse(requestId, [
+            success   : false,
+            error     : sanitize(message),
+            durationMs: 0
+        ])
+    }
+
+    /** What execute answers for a job that has ended: the answer it would have given had the caller waited. */
+    McpResponse jobResponse(ExecuteJob job, Object requestId) {
+        if (job.result == null) return failedResponse(requestId, job.error ?: 'execute job ended without a result')
+        return finishedResponse(requestId, job.result, job.action, job.workingDir, job.timeoutSec, job.options)
+    }
+
+    /** The answer for a command that has run: exit code and output, filtered and capped as the caller asked. */
+    private McpResponse finishedResponse(Object requestId, Map<String, Object> cap, String action, String workingDir,
+                                         int timeout, Map<String, Object> options) {
+        int maxStdout        = (options?.maxStdout as Integer) ?: 50000
+        int maxStderr        = (options?.maxStderr as Integer) ?: 5000
+        String grepPattern   = options?.grepPattern as String
+        boolean compact      = isWriteCompact(options ?: ([:] as Map<String, Object>))
+
+        if (cap.timedOut) {
+            return textResponse(requestId, [
+                success: false,
+                error  : "Process timed out after ${timeout}s"
+            ])
+        }
+
+        int exitCode     = cap.exitCode as Integer
+        long durationMs  = cap.durationMs as Long
+        int capturedErr  = cap.capturedErr as Integer
+        log.info("execute {}: exitCode={}, duration={}ms, workingDir={}", action, exitCode, durationMs, workingDir)
+
+        String stdoutStr = cap.stdout as String
+        if (grepPattern) {
+            Pattern gp = Pattern.compile(grepPattern)
+            stdoutStr = stdoutStr.readLines().findAll { gp.matcher(it).find() }.join('\n')
+            if (stdoutStr) stdoutStr += '\n'
+        }
+        boolean stdoutTruncated = stdoutStr.length() > maxStdout
+        if (stdoutTruncated) stdoutStr = stdoutStr.take(maxStdout)
+        String stderrStr = cap.stderr as String
+        boolean stderrTruncated = capturedErr >= maxStderr || stderrStr.length() > maxStderr
+        if (stderrStr.length() > maxStderr) stderrStr = stderrStr.take(maxStderr)
+        String streamNote = cap.streamNote as String
+
+        // FS 0.9.16: an unread stream is not an empty one. If a reader died or was abandoned
+        // we cannot claim to know what the child printed, so success is withheld and the
+        // reason is carried in EVERY response shape -- compact included, because compact is
+        // the shape most callers actually read, and a guard only present in the verbose form
+        // is a guard most callers never see.
+        boolean streamsOk  = (cap.streamsOk != false)
+        String streamError = cap.streamError as String
+        if (!streamsOk) {
+            log.warn("execute {}: stream capture incomplete -- {}", action, streamError)
+        }
+
+        if (compact) {
+            Map<String, Object> cr = [success: exitCode == 0 && streamsOk, exitCode: exitCode,
+                                      stdout: stdoutStr, stderr: stderrStr] as Map<String, Object>
+            if (stdoutTruncated) cr.stdout_truncated = true
+            if (stderrTruncated) cr.stderr_truncated = true
+            if (streamError) cr.stream_error = streamError
+            if (streamNote) cr.stream_note = streamNote
+            return textResponse(requestId, cr)
+        }
+        Map<String, Object> er = [action: action, success: exitCode == 0 && streamsOk, exitCode: exitCode,
+                                  stdout: stdoutStr, stderr: stderrStr, durationMs: durationMs] as Map<String, Object>
+        if (stdoutTruncated) er.stdout_truncated = true
+        if (stderrTruncated) er.stderr_truncated = true
+        if (streamError) er.stream_error = streamError
+        if (streamNote) er.stream_note = streamNote
+        return textResponse(requestId, er)
     }
 
     /**
@@ -841,6 +863,8 @@ class ExecuteService extends AbstractFileService implements ToolHandler {
         } as Closure<Map<String, Object>>)
         // The job outlives this call, so it owns the script file and deletes it on completion.
         job.tempScript = tempScript
+        job.timeoutSec = timeout
+        job.options = options
 
         Map<String, Object> submitted = [
             async     : true,

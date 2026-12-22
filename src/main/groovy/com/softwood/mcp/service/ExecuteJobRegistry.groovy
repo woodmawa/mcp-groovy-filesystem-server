@@ -277,6 +277,10 @@ class ExecuteJob {
     /** FS 0.9.73: what the work returned -- read by a synchronous call that waited for it. */
     volatile Map<String, Object> result
 
+    /** How the caller asked for the output (caps, grepPattern), so the finished answer is the one a wait would give. */
+    volatile Map<String, Object> options
+    volatile int timeoutSec
+
     /** Temp script backing this job; deleted once the job finishes, not when submit returns. */
     volatile File tempScript
 

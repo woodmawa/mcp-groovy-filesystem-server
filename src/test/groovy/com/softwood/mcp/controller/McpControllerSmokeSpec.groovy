@@ -61,6 +61,11 @@ class McpControllerSmokeSpec extends Specification {
         (response.result.serverInfo as Map).version == 'dev'
     }
 
+    def "the application wires the task source, which is optional and would otherwise be off in silence"() {
+        expect:
+        controller.taskSource instanceof com.softwood.mcp.service.JobTaskSource
+    }
+
     def "ping returns empty success result"() {
         when:
         McpRequest req = new McpRequest(id: 'ping-1', method: 'ping', params: [:])
